@@ -96,3 +96,11 @@ def test_different_callers_of_same_helper_get_no_rename_credit():
     a = S(frames=("a.Base.getBinding", "a.ProfileFragment.onDestroyView"))
     b = S(frames=("a.Base.getBinding", "a.SearchFragment.onResume"))
     assert math.isclose(score(a, b, FLAT, p).frame_sim, 0.5)
+
+
+def test_contributions_carry_match_and_weight():
+    p = Params(decay=1.0, idf_power=1.0)
+    r = score(S(frames=("d.Dao.insert", "d.Repo.save")), S(frames=("d.Dao.update", "d.Repo.save")), FLAT, p)
+    (fa, fb, match, weight), second = r.contributions
+    assert (fa, fb, match) == ("d.Dao.insert", "d.Dao.update", p.partial_class)
+    assert weight > 0 and second[2] == 1.0

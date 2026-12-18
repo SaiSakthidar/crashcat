@@ -8,11 +8,12 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
+from textual.containers import VerticalScroll
 from textual.widgets import DataTable, Footer, Input, LoadingIndicator, Static
 
 from ..engine import AlreadyIngested, Engine, FileSummary
 from ..ranking import RankedIssue
-from .modals import ConfirmResetModal, IngestModal, InvalidListModal
+from .modals import ConfirmResetModal, IngestModal, InvalidListModal, RawTextModal
 from .widgets import plural, releases_label, sparkline, status_badge
 
 SORTS = ["impact", "users", "reports", "last seen"]
@@ -205,9 +206,247 @@ class IssuesScreen(Screen):
         self.render_topbar()
         self.render_table()
 
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table.id == "issues":
+            self.app.push_screen(IssueDetailScreen(self.engine, event.row_key.value))
+
     def action_invalid(self) -> None:
         files = self.engine.files()
         if not files:
             self.set_status("No file ingested yet.")
             return
         self.app.push_screen(InvalidListModal(files[-1].name, self.engine.invalid(files[-1].seq)))
+
+
+# --- issue detail -----------------------------------------------------------
+
+def highlight_trace(trace: str, app_pkg: str | None) -> Text:
+    out = Text()
+    for line in trace.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("at "):
+            is_app = bool(app_pkg) and stripped[3:].startswith(app_pkg)
+            out.append(line + "\n", style="bold #ff6b35" if is_app else "#6b7280")
+        elif stripped.startswith("..."):
+            out.append(line + "\n", style="#4b5563")
+        else:
+            out.append(line + "\n", style="bold #f87171")
+    return out
+
+
+class IssueDetailScreen(Screen):
+    BINDINGS = [
+        Binding("r", "reports", "All reports"),
+        Binding("escape,backspace", "back", "Back"),
+        Binding("question_mark", "app.help", "Help"),
+        Binding("q", "app.quit", "Quit"),
+    ]
+
+    def __init__(self, engine: Engine, issue_id: str) -> None:
+        super().__init__()
+        self.engine, self.issue_id = engine, issue_id
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="detail"):
+            yield Static(id="detail-header")
+            yield Static(id="why")
+            yield Static(id="stats")
+            yield Static(id="events")
+            yield Static("Example stack trace", classes="section")
+            yield Static(id="trace")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        d = self.engine.issue(self.issue_id)
+        head = Text()
+        head.append(f"{d.id}  ", style="bold")
+        head.append_text(status_badge(d.status))
+        if d.regression:
+            head.append("  ⚠ regression", style="bold #f87171")
+        if d.likely_fixed:
+            head.append("  ✓ likely fixed in newest release", style="#60a5fa")
+        head.append(f"\n{d.title}", style="bold #ff6b35")
+        self.query_one("#detail-header", Static).update(head)
+        self.query_one("#why", Static).update(Text(f"Why ranked here: {d.why}", style="italic"))
+        crash_pct = round(100 * d.crashes / d.reports) if d.reports else 0
+        rows = [
+            ("Reports", f"{d.reports:,}  ({crash_pct}% crashed, rest caught)"),
+            ("Users", f"{d.users:,}  (reports without a user ID count only as reports)"),
+            ("First seen", f"{d.first_seen:%Y-%m-%d %H:%M:%S} UTC"),
+            ("Last seen", f"{d.last_seen:%Y-%m-%d %H:%M:%S} UTC"),
+            ("Releases", ", ".join(d.releases)),
+            ("Per file", "  ".join(f"#{seq}: {n:,}" for seq, n, _ in d.per_file)),
+            ("Signatures", f"{len(d.signatures)} distinct trace shapes grouped"),
+        ]
+        stats = Text()
+        for label, value in rows:
+            stats.append(f"{label:<11}", style="bold #60a5fa")
+            stats.append(f"{value}\n")
+        self.query_one("#stats", Static).update(stats)
+        ev = Text()
+        if d.events:
+            ev.append("Identity history\n", style="bold #e879f9")
+            for e in d.events:
+                ev.append(f"  ↪ {e}\n", style="#e879f9")
+        self.query_one("#events", Static).update(ev)
+        self.query_one("#trace", Static).update(highlight_trace(d.example_trace, self.engine.app_package()))
+
+    def action_reports(self) -> None:
+        self.app.push_screen(ReportsScreen(self.engine, self.issue_id))
+
+    def action_back(self) -> None:
+        self.app.pop_screen()
+
+
+# --- reports of an issue ----------------------------------------------------
+
+PAGE = 200
+
+
+class ReportsScreen(Screen):
+    BINDINGS = [
+        Binding("space", "mark", "Mark"),
+        Binding("e", "explain", "Explain 2 marked"),
+        Binding("escape,backspace", "back", "Back"),
+        Binding("q", "app.quit", "Quit"),
+    ]
+
+    def __init__(self, engine: Engine, issue_id: str) -> None:
+        super().__init__()
+        self.engine, self.issue_id = engine, issue_id
+        self.loaded = 0
+        self.total = 0
+        self.marked: list[str] = []
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="reports-header")
+        yield DataTable(id="reports", cursor_type="row", zebra_stripes=True)
+        yield Static(id="status")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        t = self.query_one("#reports", DataTable)
+        t.add_column(" ", key="mark")
+        t.add_columns("Report", "Time (UTC)", "Release", "User", "Device", "Crashed")
+        self.total = self.engine.report_count(self.issue_id)
+        self.load_more()
+        t.focus()
+
+    def load_more(self) -> None:
+        t = self.query_one("#reports", DataTable)
+        for r in self.engine.reports(self.issue_id, offset=self.loaded, limit=PAGE):
+            t.add_row(" ", r.id, f"{r.time:%Y-%m-%d %H:%M:%S}", r.release, r.user or Text("anonymous", style="dim"),
+                      r.device, Text("yes", style="#f87171") if r.crashed else Text("caught", style="#fbbf24"),
+                      key=r.id)
+            self.loaded += 1
+        self.query_one("#reports-header", Static).update(Text.from_markup(
+            f"[b #ff6b35]{self.issue_id}[/] · {self.total:,} reports · showing {self.loaded:,}"
+            "  [dim]· Enter view raw · Space mark · e explain[/]"))
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.cursor_row >= self.loaded - 5 and self.loaded < self.total:
+            self.load_more()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        rid = event.row_key.value
+        self.app.push_screen(RawTextModal(f"Report {rid}", self.engine.raw_report(rid) or ""))
+
+    def action_mark(self) -> None:
+        t = self.query_one("#reports", DataTable)
+        if not t.row_count:
+            return
+        rid = t.coordinate_to_cell_key((t.cursor_row, 0)).row_key.value
+        if rid in self.marked:
+            self.marked.remove(rid)
+            t.update_cell(rid, "mark", " ")
+        else:
+            if len(self.marked) == 2:
+                old = self.marked.pop(0)
+                t.update_cell(old, "mark", " ")
+            self.marked.append(rid)
+            t.update_cell(rid, "mark", Text("●", style="bold #ff6b35"))
+
+    def action_explain(self) -> None:
+        if len(self.marked) != 2:
+            self.query_one("#status", Static).update(
+                Text("Mark two reports with Space, then press e. (Tip: compare with a report of another issue via its ID.)", style="dim"))
+            return
+        self.app.push_screen(ExplainScreen(self.engine, *self.marked))
+
+    def action_back(self) -> None:
+        self.app.pop_screen()
+
+
+# --- explain ----------------------------------------------------------------
+
+class ExplainScreen(Screen):
+    BINDINGS = [Binding("escape,backspace", "back", "Back"), Binding("q", "app.quit", "Quit")]
+
+    def __init__(self, engine: Engine, report_a: str, report_b: str) -> None:
+        super().__init__()
+        self.engine, self.a, self.b = engine, report_a, report_b
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="explain-summary")
+        yield DataTable(id="contributions", cursor_type="row", zebra_stripes=True)
+        yield Footer()
+
+    def on_mount(self) -> None:
+        x = self.engine.explain(self.a, self.b)
+        tau = self.engine.params.tau
+        ia, ib = self.engine.issue_of(self.a), self.engine.issue_of(self.b)
+        verdict = "same issue" if x.gate and x.total >= tau else "different issues"
+        t = Text()
+        t.append(f"Explain {self.a} vs {self.b}\n", style="bold #ff6b35")
+        if not x.gate:
+            t.append("Different root exception types → never grouped.\n", style="#f87171")
+        t.append(f"FrameSim {x.frame_sim:.3f} × {self.engine.params.w_frame}  +  "
+                 f"MsgSim {x.msg_sim:.3f} × {self.engine.params.w_msg}  =  total {x.total:.3f}   vs τ {tau}\n")
+        t.append(f"Verdict on their own: {verdict}", style="bold #4ade80" if verdict == "same issue" else "bold #f87171")
+        t.append(f"   ·   currently in {ia} and {ib}", style="dim")
+        t.append("\n(Issues compare a new signature with the average of all their members, so grouping can differ"
+                 " from this pairwise verdict.)", style="dim")
+        self.query_one("#explain-summary", Static).update(t)
+        table = self.query_one("#contributions", DataTable)
+        table.add_columns(f"Frame in {self.a}", f"Best match in {self.b}", "Match", "Weight")
+        total_w = sum(w for *_, w in x.contributions) or 1.0
+        for fa, fb, match, w in x.contributions:
+            kind = ("exact", "#4ade80") if match == 1.0 else (("partial", "#fbbf24") if match > 0 else ("none", "#f87171"))
+            table.add_row(fa, fb if match > 0 else Text("— no match", style="dim"),
+                          Text(f"{kind[0]} {match:.1f}", style=kind[1]), f"{100 * w / total_w:.0f}%")
+
+    def action_back(self) -> None:
+        self.app.pop_screen()
+
+
+# --- help -------------------------------------------------------------------
+
+HELP = """[b #ff6b35]crashcat[/] groups crash reports into issues, tracks them across weekly files and ranks them.
+
+[b]Issue list[/]
+  i  ingest a file        /  filter         s  cycle sort (impact, users, reports, last seen)
+  v  invalid reports      R  reset all state Enter  open issue        q  quit
+
+[b]Issue detail[/]   r  all reports    Esc  back
+[b]Reports[/]        Enter  raw report   Space  mark   e  explain two marked reports   Esc  back
+
+[b]Status[/]
+  [bold #4ade80]✚ new[/]      reports in this file, none earlier
+  [bold #fbbf24]● ongoing[/]  reports in this file and the previous one
+  [bold #e879f9]↻ back[/]     reports in this file and an earlier one, not the previous
+  [#6b7280]○ quiet[/]    no reports in this file
+
+[b]Ranking[/]  distinct users this week (caught errors × 0.3, anonymous reports × 0.5),
+  × week-on-week trend, halved when the issue looks fixed in the newest release.
+"""
+
+
+class HelpScreen(Screen):
+    BINDINGS = [Binding("escape,q,question_mark", "back", "Back")]
+
+    def compose(self) -> ComposeResult:
+        yield Static(Text.from_markup(HELP), id="help")
+        yield Footer()
+
+    def action_back(self) -> None:
+        self.app.pop_screen()

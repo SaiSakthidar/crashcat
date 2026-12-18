@@ -39,7 +39,8 @@ class ScoreBreakdown:
     frame_sim: float
     msg_sim: float
     total: float
-    contributions: list[tuple[str, str | None, float]] = field(default_factory=list)
+    # (frame in a, best match in b, match score 0..1, frame weight)
+    contributions: list[tuple[str, str | None, float, float]] = field(default_factory=list)
 
 
 class FrameWeights:
@@ -87,7 +88,7 @@ def _directional(a: Signature, b: Signature, w: FrameWeights, p: Params):
                 best, best_key = m, fb
         num += weight * best
         den += weight
-        contrib.append((fa, best_key, weight * best))
+        contrib.append((fa, best_key, best, weight))
     return (num / den if den else 0.0), contrib
 
 

@@ -76,3 +76,38 @@ ModalScreen {
 #invalid {
     height: 1fr;
 }
+
+#detail {
+    padding: 1 2;
+}
+
+#detail-header {
+    margin-bottom: 1;
+}
+
+#why, #stats, #events {
+    margin-bottom: 1;
+}
+
+.section {
+    text-style: bold;
+    color: $secondary;
+}
+
+#trace {
+    background: $surface;
+    padding: 1 2;
+}
+
+#reports-header, #explain-summary {
+    padding: 1 2;
+}
+
+#reports, #contributions {
+    height: 1fr;
+    margin: 0 1;
+}
+
+#help {
+    padding: 1 2;
+}

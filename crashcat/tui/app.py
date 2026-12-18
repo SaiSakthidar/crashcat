@@ -8,7 +8,7 @@ from textual.binding import Binding
 from textual.theme import Theme
 
 from ..engine import Engine
-from .screens import IssuesScreen
+from .screens import HelpScreen, IssuesScreen
 
 THEME = Theme(
     name="crashcat",
@@ -45,5 +45,4 @@ class CrashcatApp(App):
             screen.call_after_refresh(screen.ingest_paths, self._files)
 
     def action_help(self) -> None:
-        from .screens import HelpScreen  # added with the detail screens
         self.push_screen(HelpScreen())
