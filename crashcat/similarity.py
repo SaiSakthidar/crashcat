@@ -112,7 +112,7 @@ def msg_sim(a: str, b: str, p: Params) -> float:
 
 
 def score(a: Signature, b: Signature, w: FrameWeights, p: Params) -> ScoreBreakdown:
-    if a.root_type != b.root_type or a.is_app != b.is_app:
+    if a.root_type != b.root_type:
         return ScoreBreakdown(False, 0.0, 0.0, 0.0)
     fs, contrib = frame_sim(a, b, w, p)
     ms = msg_sim(a.template, b.template, p)

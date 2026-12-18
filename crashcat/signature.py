@@ -28,10 +28,19 @@ def root_segment(report: Report) -> ExceptionSegment:
     return report.segments[-1]
 
 
+ROOT_FRAMEWORK_FRAMES = 3  # root's own frames kept when the root has no app frames
+
+
 def _root_message(report: Report) -> str:
-    for seg in reversed(report.segments):
-        if seg.message.strip():
-            return seg.message
+    """Root cause message; else the nearest wrapper message that is not just the cause restated."""
+    segs = report.segments
+    for i in range(len(segs) - 1, -1, -1):
+        msg = segs[i].message.strip()
+        if not msg:
+            continue
+        if i < len(segs) - 1 and any(msg.startswith(d.type) for d in segs[i + 1:]):
+            continue  # RuntimeException(cause) sets message = cause.toString()
+        return segs[i].message
     return ""
 
 
@@ -45,17 +54,17 @@ def extract_signature(report: Report, app_pkg: str | None, miner: TemplateMiner,
             key = frame_key(f)
             if is_app_frame(key, app_pkg) and key not in keys:
                 keys.append(key)
+    keys = keys[:k]
     is_app = bool(keys)
-    if not is_app:
-        for seg in reversed(report.segments):
-            for f in seg.frames:
-                key = frame_key(f)
-                if not key.startswith(GENERIC_TAIL) and key not in keys:
-                    keys.append(key)
-            if keys:
-                break
+    root_has_app = any(is_app_frame(frame_key(f), app_pkg) for f in root.frames)
+    if not root_has_app:
+        # The root's own frames identify a framework-level crash, wrapped or not.
+        own = [fk for fk in (frame_key(f) for f in root.frames)
+               if not fk.startswith(GENERIC_TAIL) and not is_app_frame(fk, app_pkg)]
+        limit = ROOT_FRAMEWORK_FRAMES if is_app else k
+        keys += [fk for fk in dict.fromkeys(own)][:limit]
     if is_app and root.type in LOCATION_AGNOSTIC:
         keys = [frame_class(keys[0])]
-    key_frames = tuple(keys[:k])
+    key_frames = tuple(keys)
     digest = hashlib.sha1("\x1f".join((root.type, template, *key_frames)).encode()).hexdigest()[:16]
     return Signature(root.type, template, key_frames, is_app, digest)

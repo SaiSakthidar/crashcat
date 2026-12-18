@@ -25,9 +25,9 @@ def test_gate_requires_same_root_type():
     assert b.gate is False and b.total == 0.0
 
 
-def test_gate_requires_same_is_app():
+def test_app_and_framework_signatures_are_compared_not_gated():
     b = score(S(is_app=True), S(is_app=False), FLAT, Params())
-    assert b.gate is False
+    assert b.gate is True and b.total > 0.9
 
 
 def test_partial_class_credit():

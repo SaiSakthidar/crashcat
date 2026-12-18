@@ -67,7 +67,9 @@ def test_k_limit(labelled_text):
     s = sig(block_for_label(labelled_text, "issue-28"))  # long framework-only trace
     assert len(s.key_frames) <= 5
     s = sig(block_for_label(labelled_text, "issue-31"), k=2)
-    assert len(s.key_frames) == 2
+    app = [f for f in s.key_frames if f.startswith(APP)]
+    assert len(app) == 2  # k caps app frames; the root's own framework frames follow
+    assert len(s.key_frames) <= 2 + 3
 
 
 def test_frames_deduplicated_preserving_order(labelled_text):
@@ -110,3 +112,29 @@ def test_out_of_memory_uses_crash_site_class_only():
 def test_logic_errors_keep_caller_frames():
     t = _trace("java.lang.IllegalStateException", ["com.driftwood.journal.a.A.x", "com.driftwood.journal.b.B.y"])
     assert len(sig(t).key_frames) == 2
+
+
+def test_wrapper_message_restating_cause_is_ignored():
+    text = """=== report r_1 ===
+time: 2026-11-02T09:23:00Z
+release: 1
+device: d
+crashed: yes
+
+java.lang.RuntimeException: java.lang.NullPointerException
+\tat com.driftwood.journal.core.Dispatcher.run(Dispatcher.kt:12)
+Caused by: java.lang.NullPointerException
+\tat com.driftwood.journal.C.d(C.kt:2)
+"""
+    assert sig(text).template == ""
+
+
+def test_framework_root_keeps_its_frames_when_wrapped_by_app_code(labelled_text):
+    plain = sig(block_for_label(labelled_text, "issue-28"))
+    block = block_for_label(labelled_text, "issue-28")
+    head, _, trace = block.partition("\n\n")
+    wrapped = (f"{head}\n\njava.lang.RuntimeException: wrapped\n"
+               f"\tat com.driftwood.journal.core.Dispatcher.run(Dispatcher.kt:12)\nCaused by: {trace}")
+    w = sig(wrapped)
+    assert w.key_frames[0] == "com.driftwood.journal.core.Dispatcher.run"
+    assert set(plain.key_frames[:3]) <= set(w.key_frames)
