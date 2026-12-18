@@ -4,13 +4,23 @@ from __future__ import annotations
 import hashlib
 
 from .model import ExceptionSegment, Report, Signature
-from .normalise import GENERIC_TAIL, frame_key, is_app_frame, mask_message
+from .normalise import GENERIC_TAIL, frame_class, frame_key, is_app_frame, mask_message
 from .templates import TemplateMiner
 
 WRAPPER_TYPES = {
     "java.lang.RuntimeException",
     "java.util.concurrent.ExecutionException",
     "java.lang.reflect.InvocationTargetException",
+}
+
+# Race conditions and resource exhaustion: the thread that loses the race (or
+# allocates last) is the one that crashes, so callers say nothing about the bug.
+# For these, the issue is identified by the class where the crash happens.
+LOCATION_AGNOSTIC = {
+    "java.util.ConcurrentModificationException",
+    "android.database.sqlite.SQLiteDatabaseLockedException",
+    "android.database.sqlite.SQLiteTableLockedException",
+    "java.lang.OutOfMemoryError",
 }
 
 
@@ -44,6 +54,8 @@ def extract_signature(report: Report, app_pkg: str | None, miner: TemplateMiner,
                     keys.append(key)
             if keys:
                 break
+    if is_app and root.type in LOCATION_AGNOSTIC:
+        keys = [frame_class(keys[0])]
     key_frames = tuple(keys[:k])
     digest = hashlib.sha1("\x1f".join((root.type, template, *key_frames)).encode()).hexdigest()[:16]
     return Signature(root.type, template, key_frames, is_app, digest)

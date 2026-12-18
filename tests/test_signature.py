@@ -81,3 +81,32 @@ def test_top_frame_first_for_simple_trace(labelled_text):
         "com.driftwood.journal.ui.BaseFragment.getBinding",
         "com.driftwood.journal.profile.ProfileFragment.onDestroyView",
     )
+
+
+def _trace(exc, frames):
+    body = "\n".join(f"\tat {f}(X.kt:1)" for f in frames)
+    return (f"=== report r_1 ===\ntime: 2026-11-02T09:23:00Z\nrelease: 1\ndevice: d\ncrashed: yes\n\n"
+            f"{exc}: m\n{body}\n")
+
+
+def test_race_condition_signature_uses_crash_site_class_only():
+    editor = _trace("android.database.sqlite.SQLiteDatabaseLockedException",
+                    ["com.driftwood.journal.data.EntryDao_Impl.insert", "com.driftwood.journal.data.EntryRepository.save",
+                     "com.driftwood.journal.editor.EditorViewModel.onSave"])
+    sync = _trace("android.database.sqlite.SQLiteDatabaseLockedException",
+                  ["com.driftwood.journal.data.EntryDao_Impl.update", "com.driftwood.journal.data.EntryRepository.save",
+                   "com.driftwood.journal.sync.SyncWorker.applyRemote"])
+    assert sig(editor).key_frames == sig(sync).key_frames == ("com.driftwood.journal.data.EntryDao_Impl",)
+
+
+def test_out_of_memory_uses_crash_site_class_only():
+    a = _trace("java.lang.OutOfMemoryError", ["com.driftwood.journal.image.ImageLoader.readAll",
+                                              "com.driftwood.journal.image.ImageLoader.decode"])
+    b = _trace("java.lang.OutOfMemoryError", ["com.driftwood.journal.image.ImageLoader.scale",
+                                              "com.driftwood.journal.feed.Thumb.bind"])
+    assert sig(a).key_frames == sig(b).key_frames == ("com.driftwood.journal.image.ImageLoader",)
+
+
+def test_logic_errors_keep_caller_frames():
+    t = _trace("java.lang.IllegalStateException", ["com.driftwood.journal.a.A.x", "com.driftwood.journal.b.B.y"])
+    assert len(sig(t).key_frames) == 2

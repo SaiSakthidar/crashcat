@@ -21,12 +21,15 @@ _HTTP = re.compile(r"\bHTTP (\d{3})\b")
 
 @dataclass(frozen=True)
 class Params:
+    # Defaults tuned on the tune half of the labelled sample; see docs/eval/.
     k: int = 5
-    tau: float = 0.55
+    tau: float = 0.75
     w_frame: float = 0.7
     w_msg: float = 0.3
     partial_class: float = 0.5
-    decay: float = 0.85
+    decay: float = 1.0
+    idf_power: float = 2.0  # >1 penalises shared helper frames more sharply
+    rename_credit: float = 0.5  # differing frame whose caller (next frame) matches
     http_mismatch_penalty: float = 0.5
 
 
@@ -70,11 +73,16 @@ def _match(a: str, b: str, p: Params) -> float:
 def _directional(a: Signature, b: Signature, w: FrameWeights, p: Params):
     num = den = 0.0
     contrib = []
-    for i, fa in enumerate(a.key_frames):
-        weight = w.idf(fa) * (p.decay ** i)
+    af, bf = a.key_frames, b.key_frames
+    for i, fa in enumerate(af):
+        weight = (w.idf(fa) ** p.idf_power) * (p.decay ** i)
         best, best_key = 0.0, None
-        for fb in b.key_frames:
+        for j, fb in enumerate(bf):
             m = _match(fa, fb, p)
+            # Renamed/moved code: the frame differs but is called from the same place.
+            if m < p.rename_credit and i + 1 < len(af) and j + 1 < len(bf) and af[i + 1] == bf[j + 1] \
+                    and fa not in bf and fb not in af:
+                m = p.rename_credit
             if m > best:
                 best, best_key = m, fb
         num += weight * best

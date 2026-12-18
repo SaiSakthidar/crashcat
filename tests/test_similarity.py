@@ -72,3 +72,27 @@ def test_message_jaccard():
 def test_empty_frames_do_not_divide_by_zero():
     r = score(S(frames=()), S(frames=()), FLAT, Params())
     assert r.gate
+
+
+def test_idf_power_sharpens_helper_penalty():
+    helper = "a.Base.getBinding"
+    sigs = [S(frames=(helper, f"a.Caller{i}.go")) for i in range(6)]
+    w = FrameWeights.from_signatures(sigs)
+    soft = score(sigs[0], sigs[1], w, Params(idf_power=1.0, decay=1.0)).frame_sim
+    sharp = score(sigs[0], sigs[1], w, Params(idf_power=2.0, decay=1.0)).frame_sim
+    assert sharp < soft
+
+
+def test_renamed_frame_with_same_caller_gets_credit():
+    p = Params(decay=1.0, idf_power=1.0)
+    old = S(frames=("a.DraftStore.autosave", "a.EditorVM.onTextChanged"))
+    new = S(frames=("a.DraftRepository.persistDraft", "a.EditorVM.onTextChanged"))
+    r = score(old, new, FLAT, p)
+    assert math.isclose(r.frame_sim, (p.rename_credit + 1) / 2)
+
+
+def test_different_callers_of_same_helper_get_no_rename_credit():
+    p = Params(decay=1.0, idf_power=1.0)
+    a = S(frames=("a.Base.getBinding", "a.ProfileFragment.onDestroyView"))
+    b = S(frames=("a.Base.getBinding", "a.SearchFragment.onResume"))
+    assert math.isclose(score(a, b, FLAT, p).frame_sim, 0.5)
