@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import grouping
+from .lifecycle import IssueStats, status, version_key
 from .model import InvalidReport, Report, Signature
 from .normalise import frame_key, infer_app_package, prefix_counts
 from .parser import parse_text
@@ -178,3 +179,43 @@ class Engine:
 
     def reset(self) -> None:
         self.store.reset()
+
+    def stats(self) -> list[IssueStats]:
+        """Cumulative statistics for every issue (unranked), status vs the latest file."""
+        c = self.store.conn
+        cur = self.current_seq()
+        per_file: dict[str, dict[int, tuple[int, int]]] = {}
+        for iid, seq, n, u in c.execute(
+                "SELECT issue_id, file_seq, COUNT(*), COUNT(DISTINCT user) FROM reports GROUP BY issue_id, file_seq"):
+            per_file.setdefault(iid, {})[seq] = (n, u)
+        releases: dict[str, list[str]] = {}
+        for iid, rel in c.execute("SELECT DISTINCT issue_id, release FROM reports"):
+            releases.setdefault(iid, []).append(rel)
+        latest: dict[str, tuple[int, int, int]] = {}
+        # A user with any crash in the latest file counts as a crash user, else as caught.
+        for iid, uc, ucaught in c.execute(
+                """SELECT issue_id, SUM(mc = 1), SUM(mc = 0) FROM (
+                       SELECT issue_id, user, MAX(crashed) AS mc FROM reports
+                       WHERE file_seq = ? AND user IS NOT NULL GROUP BY issue_id, user)
+                   GROUP BY issue_id""", (cur,)):
+            latest[iid] = (uc, ucaught, 0)
+        for iid, anon in c.execute(
+                "SELECT issue_id, COUNT(*) FROM reports WHERE file_seq = ? AND user IS NULL GROUP BY issue_id", (cur,)):
+            uc, ucaught, _ = latest.get(iid, (0, 0, 0))
+            latest[iid] = (uc, ucaught, anon)
+        out = []
+        for r in c.execute(
+                """SELECT i.id, i.title, COUNT(*), COUNT(DISTINCT r.user), SUM(r.crashed), MIN(r.time), MAX(r.time)
+                   FROM issues i JOIN reports r ON r.issue_id = i.id GROUP BY i.id ORDER BY i.num"""):
+            iid = r[0]
+            pf = per_file.get(iid, {})
+            out.append(IssueStats(
+                id=iid, title=r[1], status=status(set(pf), cur), reports=r[2], users=r[3], crashes=r[4],
+                first_seen=datetime.fromisoformat(r[5]), last_seen=datetime.fromisoformat(r[6]),
+                releases=sorted(releases.get(iid, []), key=version_key),
+                per_file=[(s, *pf.get(s, (0, 0))) for s in range(1, cur + 1)],
+                latest_users_crash=latest.get(iid, (0, 0, 0))[0],
+                latest_users_caught=latest.get(iid, (0, 0, 0))[1],
+                latest_anon_reports=latest.get(iid, (0, 0, 0))[2] or 0,
+                seqs=set(pf)))
+        return out
