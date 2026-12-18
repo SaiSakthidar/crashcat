@@ -1,0 +1,78 @@
+Screen {
+    background: $background;
+}
+
+#topbar {
+    height: 1;
+    padding: 0 1;
+    background: $panel;
+}
+
+#summary {
+    height: auto;
+    max-height: 4;
+    padding: 0 1;
+    margin: 1 0 0 0;
+}
+
+#filter {
+    display: none;
+    margin: 0 1;
+    border: tall $primary;
+}
+
+#issues {
+    height: 1fr;
+    margin: 1 1 0 1;
+    background: $surface;
+}
+
+#issues > .datatable--header {
+    background: $panel;
+    color: $primary;
+    text-style: bold;
+}
+
+#issues > .datatable--cursor {
+    background: $primary 35%;
+}
+
+#loading {
+    display: none;
+    height: 1;
+    color: $primary;
+}
+
+#status {
+    height: 1;
+    padding: 0 1;
+}
+
+ModalScreen {
+    align: center middle;
+    background: $background 70%;
+}
+
+#dialog {
+    width: 72;
+    height: auto;
+    max-height: 90%;
+    padding: 1 2;
+    border: thick $primary;
+    background: $surface;
+}
+
+#dialog.wide {
+    width: 90%;
+    height: 80%;
+}
+
+.dialog-title {
+    text-style: bold;
+    color: $primary;
+    margin-bottom: 1;
+}
+
+#invalid {
+    height: 1fr;
+}
