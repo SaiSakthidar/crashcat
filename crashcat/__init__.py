@@ -1,0 +1,1 @@
+"""crashcat: crash report categoriser."""
