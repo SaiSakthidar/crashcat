@@ -10,12 +10,14 @@ from pathlib import Path
 
 from . import grouping
 from .lifecycle import IssueStats, status, version_key
+from .ranking import RankedIssue, rank
+from .titles import make_title
 from .model import InvalidReport, Report, Signature
 from .normalise import frame_key, infer_app_package, prefix_counts
 from .parser import parse_text
 from .signature import extract_signature
-from .similarity import FrameWeights, Params
-from .store import Store
+from .similarity import FrameWeights, Params, ScoreBreakdown, score
+from .store import Store, row_to_sig
 from .templates import TemplateMiner
 
 
@@ -40,6 +42,32 @@ def short_name(key: str) -> str:
     """'com.x.pkg.Class.method' -> 'Class.method'."""
     parts = key.split(".")
     return ".".join(parts[-2:]) if len(parts) >= 2 else key
+
+
+@dataclass
+class IssueDetail(RankedIssue):
+    example_trace: str = ""
+    events: list[str] = field(default_factory=list)
+    signatures: list[Signature] = field(default_factory=list)
+
+
+@dataclass
+class ReportRow:
+    id: str
+    time: datetime
+    release: str
+    user: str | None
+    device: str
+    crashed: bool
+
+
+@dataclass
+class FileRow:
+    seq: int
+    name: str
+    added: int
+    duplicates: int
+    invalid: int
 
 
 class Engine:
@@ -118,11 +146,16 @@ class Engine:
                 issue_of_sig[h] = id_for.get(key, key)
 
             # issues + titles (title from the issue's first, most common signature)
+            message_of: dict[str, str] = {}
+            for r in added:
+                message_of.setdefault(report_sig[r.id], next(
+                    (seg.message for seg in reversed(r.segments) if seg.message.strip()), ""))
             for key in new_keys:
                 first_sig = next(sig_of[h] for h, k in sorted(
                     assigned.items(), key=lambda t: (-batch_counts[t[0]], t[0])) if k == key)
                 c.execute("INSERT INTO issues(id,num,created_seq,title) VALUES(?,?,?,?)",
-                          (id_for[key], int(id_for[key][4:]), seq, self._title(first_sig, weights)))
+                          (id_for[key], int(id_for[key][4:]), seq,
+                           make_title(first_sig, weights, message_of.get(first_sig.hash))))
 
             # "new signature" events: an existing issue absorbs a new top frame
             release_of = {}
@@ -162,10 +195,6 @@ class Engine:
             self.store.set_meta("miner", miner.to_json())
             self.store.set_meta("app_package", app_pkg or "")
         return summary
-
-    def _title(self, sig: Signature, weights: FrameWeights) -> str:
-        where = short_name(sig.key_frames[0]) if sig.key_frames else "unknown location"
-        return f"{sig.root_type.rsplit('.', 1)[-1]} in {where}"
 
     # --- queries ------------------------------------------------------------
     def current_seq(self) -> int:
@@ -219,3 +248,62 @@ class Engine:
                 latest_anon_reports=latest.get(iid, (0, 0, 0))[2] or 0,
                 seqs=set(pf)))
         return out
+
+    def issues(self) -> list[RankedIssue]:
+        """All issues, most important first."""
+        c = self.store.conn
+        cur = self.current_seq()
+        rel_counts = dict(c.execute("SELECT release, COUNT(*) FROM reports WHERE file_seq=? GROUP BY release", (cur,)))
+        newest = max(rel_counts, key=version_key) if rel_counts else None
+        share = rel_counts[newest] / sum(rel_counts.values()) if newest else 0.0
+        on_newest = {r[0] for r in c.execute(
+            "SELECT DISTINCT issue_id FROM reports WHERE file_seq=? AND release=?", (cur, newest))}
+        return rank(self.stats(), newest, share, on_newest)
+
+    def issue(self, issue_id: str) -> IssueDetail:
+        ranked = next((r for r in self.issues() if r.id == issue_id), None)
+        if ranked is None:
+            raise KeyError(issue_id)
+        c = self.store.conn
+        sigs = [row_to_sig(r) for r in c.execute(
+            "SELECT * FROM issue_signatures WHERE issue_id=? ORDER BY report_count DESC, sig_hash", (issue_id,))]
+        row = c.execute("SELECT raw FROM reports WHERE sig_hash=? ORDER BY time DESC LIMIT 1",
+                        (sigs[0].hash,)).fetchone() if sigs else None
+        trace = row[0].split("\n\n", 1)[1].strip("\n") if row and "\n\n" in row[0] else (row[0] if row else "")
+        events = [r[0] for r in c.execute(
+            "SELECT text FROM events WHERE issue_id=? ORDER BY file_seq, rowid", (issue_id,))]
+        return IssueDetail(**vars(ranked), example_trace=trace, events=events, signatures=sigs)
+
+    def reports(self, issue_id: str, offset: int = 0, limit: int = 200) -> list[ReportRow]:
+        return [ReportRow(r[0], datetime.fromisoformat(r[1]), r[2], r[3], r[4], bool(r[5]))
+                for r in self.store.conn.execute(
+                    "SELECT id, time, release, user, device, crashed FROM reports WHERE issue_id=?"
+                    " ORDER BY time DESC, id LIMIT ? OFFSET ?", (issue_id, limit, offset))]
+
+    def report_count(self, issue_id: str) -> int:
+        return self.store.conn.execute("SELECT COUNT(*) FROM reports WHERE issue_id=?", (issue_id,)).fetchone()[0]
+
+    def raw_report(self, report_id: str) -> str | None:
+        row = self.store.conn.execute("SELECT raw FROM reports WHERE id=?", (report_id,)).fetchone()
+        return row[0] if row else None
+
+    def invalid(self, file_seq: int) -> list[tuple[str | None, str]]:
+        return [(r[0], r[1]) for r in self.store.conn.execute(
+            "SELECT id, reason FROM invalid_reports WHERE file_seq=? ORDER BY rowid", (file_seq,))]
+
+    def files(self) -> list[FileRow]:
+        return [FileRow(*r) for r in self.store.conn.execute(
+            "SELECT seq, name, added, duplicates, invalid FROM files ORDER BY seq")]
+
+    def explain(self, report_a: str, report_b: str) -> ScoreBreakdown:
+        """Why two reports are (or are not) grouped together."""
+        c = self.store.conn
+        sigs = []
+        for rid in (report_a, report_b):
+            row = c.execute("SELECT s.* FROM reports r JOIN issue_signatures s ON s.sig_hash = r.sig_hash"
+                            " WHERE r.id=?", (rid,)).fetchone()
+            if row is None:
+                raise KeyError(rid)
+            sigs.append(row_to_sig(row))
+        weights = FrameWeights.from_signatures(row_to_sig(r) for r in c.execute("SELECT * FROM issue_signatures"))
+        return score(sigs[0], sigs[1], weights, self.params)
