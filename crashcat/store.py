@@ -12,7 +12,7 @@ from .model import Signature
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (
-    seq INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL UNIQUE,
+    seq INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL,
     ingested_at TEXT NOT NULL, added INTEGER, duplicates INTEGER, invalid INTEGER);
 CREATE TABLE IF NOT EXISTS seen_ids (id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS reports (
@@ -78,9 +78,6 @@ class Store:
     # --- reads --------------------------------------------------------------
     def current_seq(self) -> int:
         return self.conn.execute("SELECT COALESCE(MAX(seq),0) FROM files").fetchone()[0]
-
-    def has_file(self, sha: str) -> bool:
-        return self.conn.execute("SELECT 1 FROM files WHERE sha256=?", (sha,)).fetchone() is not None
 
     def seen_ids(self) -> set[str]:
         return {r[0] for r in self.conn.execute("SELECT id FROM seen_ids")}

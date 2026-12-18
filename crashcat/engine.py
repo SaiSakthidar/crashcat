@@ -13,7 +13,7 @@ from .lifecycle import IssueStats, status, version_key
 from .ranking import RankedIssue, rank
 from .titles import make_title
 from .model import InvalidReport, Report, Signature
-from .normalise import frame_key, infer_app_package, prefix_counts
+from .normalise import frame_key, infer_app_package, is_framework, prefix_counts
 from .parser import parse_text
 from .signature import extract_signature
 from .similarity import FrameWeights, Params, ScoreBreakdown, score
@@ -21,8 +21,8 @@ from .store import Store, row_to_sig
 from .templates import TemplateMiner
 
 
-class AlreadyIngested(Exception):
-    """The exact same file content was ingested before."""
+class NotATextFile(ValueError):
+    """The file is binary (e.g. a zip or PDF), not a report text file."""
 
 
 @dataclass
@@ -82,15 +82,15 @@ class Engine:
     def ingest(self, path: str | Path) -> FileSummary:
         p = Path(path)
         data = p.read_bytes()  # raises OSError for missing paths and directories
-        sha = hashlib.sha256(data).hexdigest()
-        if self.store.has_file(sha):
-            raise AlreadyIngested(f"{p.name} was already ingested")
-        return self.ingest_text(data.decode("utf-8", errors="replace"), p.name, sha=sha)
+        text = data.decode("utf-8", errors="replace")
+        if b"\x00" in data[:65536] or text.count("\ufffd") > max(16, len(text) // 100):
+            raise NotATextFile(f"{p.name} is not a text report file (binary content)")
+        return self.ingest_text(text, p.name, sha=hashlib.sha256(data).hexdigest())
 
     def ingest_text(self, text: str, name: str, sha: str | None = None) -> FileSummary:
+        """Ingest one file's text as the next file. Re-ingesting the same content is allowed:
+        every report is then a duplicate and statuses advance, as for any new file."""
         sha = sha or hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
-        if self.store.has_file(sha):
-            raise AlreadyIngested(f"{name} was already ingested")
         items = list(parse_text(text))
         with self.store.tx() as c:
             seq = self.store.current_seq() + 1
@@ -107,22 +107,36 @@ class Engine:
                 else:
                     seen.add(it.id)
                     added.append(it)
-            summary.added = len(added)
-
-            # app package from all frames seen so far
-            counts = Counter(json.loads(self.store.get_meta("app_prefix_counts", "{}")))
-            counts.update(prefix_counts(frame_key(f) for r in added for s in r.segments for f in s.frames))
-            app_pkg = infer_app_package(counts)
+            # app package: inferred from distinct frame keys seen so far, pinned once known
+            # (a changing package would change signatures and threaten issue identity)
+            app_pkg = self.store.get_meta("app_package") or None
+            keys = set(json.loads(self.store.get_meta("app_frame_keys", "[]")))
+            if app_pkg is None:
+                keys.update(k for k in (frame_key(f) for r in added for s in r.segments for f in s.frames)
+                            if not is_framework(k))
+                app_pkg = infer_app_package(prefix_counts(keys))
 
             miner = TemplateMiner.from_json(self.store.get_meta("miner", "[]"))
             sig_of: dict[str, Signature] = {}
             report_sig: dict[str, str] = {}
             batch_counts: Counter = Counter()
+            failed: list[Report] = []
             for r in added:
-                s = extract_signature(r, app_pkg, miner, k=self.params.k)
+                try:
+                    s = extract_signature(r, app_pkg, miner, k=self.params.k)
+                except Exception as e:  # one bad report must never abort the file
+                    failed.append(r)
+                    reason = f"internal error: {type(e).__name__}"
+                    summary.invalid += 1
+                    summary.invalid_reasons[reason] += 1
+                    summary.invalid_list.append((r.id, reason))
+                    continue
                 sig_of[s.hash] = s
                 report_sig[r.id] = s.hash
                 batch_counts[s.hash] += 1
+            if failed:
+                added = [r for r in added if r.id in report_sig]
+            summary.added = len(added)
 
             existing = self.store.issue_signatures()
             owner = self.store.sig_owner()
@@ -191,7 +205,7 @@ class Engine:
                       (seq, name, sha, datetime.now(timezone.utc).isoformat(),
                        summary.added, summary.duplicates, summary.invalid))
             self.store.set_meta("next_issue_num", str(next_num))
-            self.store.set_meta("app_prefix_counts", json.dumps(counts))
+            self.store.set_meta("app_frame_keys", json.dumps(sorted(keys)))
             self.store.set_meta("miner", miner.to_json())
             self.store.set_meta("app_package", app_pkg or "")
         return summary

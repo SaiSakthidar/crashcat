@@ -7,10 +7,17 @@ from typing import Iterable
 
 from .model import Frame
 
+# Platform and widely used library packages. Kept specific (not "org." or "com.google.")
+# so apps that live under those namespaces are still recognised as app code.
 FRAMEWORK_PREFIXES: tuple[str, ...] = (
-    "java.", "javax.", "kotlin.", "kotlinx.", "android.", "androidx.", "com.android.",
-    "dalvik.", "libcore.", "sun.", "com.google.", "okhttp3.", "okio.", "retrofit2.",
-    "com.squareup.", "io.reactivex.", "org.", "com.facebook.",
+    "java.", "javax.", "jdk.", "j$.", "sun.", "kotlin.", "kotlinx.", "android.", "androidx.",
+    "com.android.", "dalvik.", "libcore.", "okhttp3.", "okio.", "retrofit2.", "com.squareup.",
+    "io.reactivex.", "com.google.android.", "com.google.firebase.", "com.google.gson.",
+    "com.google.common.", "com.google.protobuf.", "com.google.crypto.", "com.google.mlkit.",
+    "com.facebook.react.", "com.facebook.soloader.", "com.facebook.imagepipeline.",
+    "org.json.", "org.apache.", "org.chromium.", "org.jetbrains.", "org.intellij.",
+    "org.xmlpull.", "org.w3c.", "org.xml.", "org.koin.", "org.greenrobot.", "org.reactivestreams.",
+    "io.ktor.", "io.sentry.", "com.bumptech.glide.", "dagger.", "hilt_aggregated_deps.",
 )
 
 # Framework frames that say nothing about where a crash comes from.
@@ -44,34 +51,42 @@ def is_framework(key: str) -> bool:
 
 
 def prefix_counts(keys: Iterable[str]) -> Counter:
-    """Counts of 2- and 3-segment package prefixes over non-framework frames.
+    """Package-prefix counts over *distinct* non-framework frame keys.
 
-    The special key "" holds the total number of non-framework frames.
+    Distinct keys, not occurrences: a crash-looping subpackage must not outvote the rest
+    of the app. The special key "" holds the number of distinct non-framework keys.
     """
     c: Counter = Counter()
-    for k in keys:
+    for k in set(keys):
         if is_framework(k):
             continue
         parts = k.split(".")
         c[""] += 1
-        for depth in (2, 3):
-            if len(parts) > depth + 1:  # need at least class + method after prefix
-                c[".".join(parts[:depth])] += 1
+        for depth in range(2, len(parts) - 1):  # leave at least Class.method
+            c[".".join(parts[:depth])] += 1
     return c
 
 
 def infer_app_package(counts: Counter) -> str | None:
-    """Most common 3-, then 2-segment prefix covering >= 50% of non-framework frames."""
+    """The app's package: the 2-segment prefix covering >= 50% of distinct app keys,
+    extended one segment at a time while a child still covers >= 90% of its parent."""
     total = counts.get("", 0)
     if not total:
         return None
-    for depth in (3, 2):
-        cands = [(n, p) for p, n in counts.items() if p and p.count(".") == depth - 1]
-        if cands:
-            n, p = max(cands, key=lambda t: (t[0], t[1]))
-            if n * 2 >= total:
-                return p
-    return None
+    best = _top_child(counts, None, 2)
+    if best is None or counts[best] * 2 < total:
+        return None
+    while True:
+        child = _top_child(counts, best, best.count(".") + 2)
+        if child is None or counts[child] < 0.9 * counts[best]:
+            return best
+        best = child
+
+
+def _top_child(counts: Counter, parent: str | None, depth: int) -> str | None:
+    cands = [(n, p) for p, n in counts.items()
+             if p and p.count(".") == depth - 1 and (parent is None or p.startswith(parent + "."))]
+    return max(cands)[1] if cands else None
 
 
 def is_app_frame(key: str, app_pkg: str | None) -> bool:
@@ -82,6 +97,7 @@ def is_app_frame(key: str, app_pkg: str | None) -> bool:
 
 # --- message masking -------------------------------------------------------
 
+MAX_MESSAGE = 2000  # bound the work (and placeholder count) for pathological lines
 _PROTECT = re.compile(r"\bHTTP \d{3}\b|\b[A-Z][A-Z0-9_]{2,}\b")
 _MASKS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"), "<uuid>"),
@@ -103,7 +119,7 @@ def mask_message(msg: str) -> str:
     Only the first line is used: continuation lines are payloads (JSON bodies,
     dumps) whose content varies per report.
     """
-    line = re.sub("[\uE000-\uF8FF]", "", msg.split("\n", 1)[0].strip())
+    line = re.sub("[\uE000-\uF8FF]", "", msg.split("\n", 1)[0].strip()[:MAX_MESSAGE])
     protected: list[str] = []
 
     def stash(m: re.Match) -> str:

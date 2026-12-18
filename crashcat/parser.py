@@ -28,7 +28,7 @@ def parse_file(path: str | Path) -> Iterator[Report | InvalidReport]:
 
 
 def parse_text(text: str) -> Iterator[Report | InvalidReport]:
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     headers = list(_HEADER.finditer(text))
     for i, m in enumerate(headers):
         end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
@@ -55,9 +55,11 @@ def _parse_block(rid: str | None, raw: str, body: str) -> Report | InvalidReport
             idx += 1
             continue
         fm = _FIELD.match(line)
-        if fm and fm.group(1).strip().lower() in _HEADER_KEYS:
-            fields[fm.group(1).strip().lower()] = fm.group(2).strip()
-            idx += 1
+        if fm and not _EXC.match(line):
+            key = fm.group(1).strip().lower()
+            if key in _HEADER_KEYS:
+                fields[key] = fm.group(2).strip()
+            idx += 1  # unknown metadata fields are ignored
             continue
         break  # first non-field line: the trace starts here
 
@@ -95,8 +97,12 @@ def _parse_time(s: str) -> datetime | None:
     s = s.strip()
     if not _ISO.match(s):
         return None
+    # Normalise forms older Pythons reject: "+0530" offsets, 1-9 fractional digits.
+    s = s.replace("Z", "+00:00")
+    s = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", s)
+    s = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "000000")[:6], s)
     try:
-        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(s)
     except ValueError:
         return None
     if dt.tzinfo is None:

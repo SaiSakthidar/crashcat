@@ -69,5 +69,5 @@ def test_releases_version_sorted(eng):
     assert s.releases == ["4", "4.1.0", "4.2.0", "4.10.0"]
 
 
-def test_version_key_non_numeric_last():
-    assert sorted(["2.0-beta", "1.0", "2.0"], key=version_key) == ["1.0", "2.0", "2.0-beta"]
+def test_version_key_prerelease_before_release():
+    assert sorted(["2.0-beta", "1.0", "2.0"], key=version_key) == ["1.0", "2.0-beta", "2.0"]

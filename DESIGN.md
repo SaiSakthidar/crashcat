@@ -30,6 +30,9 @@ four weekly files. Full log: `docs/eval/2026-12-18-tuning.md`.
 
 **Evidence:**
 - Pairwise F1 is **1.000 on the test half** (36/36 issues) and 1.000 on all 500 (37/37).
+  The test half was strictly unseen only for the weight/τ tuning. The later rules (rename
+  credit, race keying) came from error analysis on all labels, and are checked by mutation
+  tests and by re-running with other package names (`com.acme`, `org.…`, `app.dw`): F1 ≥ 0.99.
 - F1 stays at 1.000 for any **τ from 0.70 to 0.85**, so τ isn't on a knife-edge.
 - The confusable pairs stay apart, each split by its *caller*: 09/10 (`getBinding` from
   two fragments), 20/34 (HTTP 401 vs 500), 17/35 (date parser via sync vs backup).

@@ -3,7 +3,7 @@ import re
 import pytest
 
 from crashcat import grouping
-from crashcat.engine import AlreadyIngested, Engine
+from crashcat.engine import Engine, NotATextFile
 from tests.helpers import INVALID, a, b
 
 
@@ -44,15 +44,6 @@ def test_invalid_does_not_reserve_id(eng):
     eng.ingest_text(INVALID, "f1")
     s = eng.ingest_text(a("r_bad"), "f2")
     assert s.added == 1 and s.duplicates == 0
-
-
-def test_identical_file_refused(eng, tmp_path):
-    p = tmp_path / "w1.txt"
-    p.write_text(a("r1"))
-    eng.ingest(p)
-    with pytest.raises(AlreadyIngested):
-        eng.ingest(p)
-    assert eng.current_seq() == 1
 
 
 def test_ids_sequential_and_stable_across_reopen(tmp_path):
@@ -97,11 +88,12 @@ def test_empty_and_headerless_file_zero_summary(eng):
     assert (s.added, s.duplicates, s.invalid) == (0, 0, 0)
 
 
-def test_binary_file_does_not_crash(eng, tmp_path):
+def test_binary_file_rejected_without_advancing(eng, tmp_path):
     p = tmp_path / "bin.dat"
     p.write_bytes(bytes(range(256)) * 100)
-    s = eng.ingest(p)
-    assert s.added == 0
+    with pytest.raises(NotATextFile):
+        eng.ingest(p)
+    assert eng.current_seq() == 0
 
 
 def test_reset_clears_everything(eng):

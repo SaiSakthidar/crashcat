@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from rich.markup import escape
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
@@ -11,10 +12,10 @@ from textual.screen import Screen
 from textual.containers import VerticalScroll
 from textual.widgets import DataTable, Footer, Input, LoadingIndicator, Static
 
-from ..engine import AlreadyIngested, Engine, FileSummary
+from ..engine import Engine, FileSummary, NotATextFile
 from ..ranking import RankedIssue
 from .modals import ConfirmResetModal, IngestModal, InvalidListModal, RawTextModal
-from .widgets import plural, releases_label, sparkline, status_badge
+from .widgets import cell, plural, releases_label, sparkline, status_badge
 
 SORTS = ["impact", "users", "reports", "last seen"]
 TITLE_WIDTH = 64
@@ -66,8 +67,8 @@ class IssuesScreen(Screen):
 
     def render_topbar(self) -> None:
         files = self.engine.files()
-        where = f"file {len(files)} · {files[-1].name}" if files else "no files yet — press [b]i[/] to ingest"
-        app_pkg = self.engine.app_package() or "—"
+        where = f"file {len(files)} · {escape(files[-1].name)}" if files else "no files yet — press [b]i[/] to ingest"
+        app_pkg = escape(self.engine.app_package() or "—")
         self.query_one("#topbar", Static).update(Text.from_markup(
             f"[b #ff6b35]crashcat[/]  {where}  [dim]· app[/] {app_pkg}  "
             f"[dim]· {len(self._issues)} issues · sort:[/] {SORTS[self.sort_index]}"))
@@ -90,15 +91,15 @@ class IssuesScreen(Screen):
             if needle and needle not in r.title.lower() and needle not in r.id.lower():
                 continue
             title = r.title if len(r.title) <= TITLE_WIDTH else r.title[:TITLE_WIDTH - 1] + "…"
-            cell = Text(title)
+            title_cell = Text(title)
             if r.regression:
-                cell.append("  ⚠ regression", style="bold #f87171")
+                title_cell.append("  ⚠ regression", style="bold #f87171")
             if r.likely_fixed:
-                cell.append("  ✓ likely fixed", style="#60a5fa")
+                title_cell.append("  ✓ likely fixed", style="#60a5fa")
             week_users = r.latest_users_crash + r.latest_users_caught
-            table.add_row(str(rank), Text(r.id, style="bold"), status_badge(r.status), cell,
+            table.add_row(str(rank), Text(r.id, style="bold"), status_badge(r.status), title_cell,
                           Text(f"{week_users:,}", style="bold #ff6b35" if week_users else "dim"), f"{r.users:,}", f"{r.reports:,}", sparkline([n for _, n, _ in r.per_file]),
-                          releases_label(r.releases), f"{r.last_seen:%Y-%m-%d %H:%M}", key=r.id)
+                          cell(releases_label(r.releases)), cell(f"{r.last_seen:%Y-%m-%d %H:%M}"), key=r.id)
 
     def show_summary(self, s: FileSummary) -> None:
         self._summary_text(s.file_seq, s.name, s.added, s.duplicates, s.invalid, len(s.new_issue_ids), s.events)
@@ -107,7 +108,7 @@ class IssuesScreen(Screen):
         self._summary_text(f.seq, f.name, f.added, f.duplicates, f.invalid, None, [])
 
     def _summary_text(self, seq, name, added, dups, invalid, new, events) -> None:
-        t = Text.from_markup(f"[b]File {seq}[/] · {name} — ")
+        t = Text.assemble((f"File {seq}", "bold"), f" · {name} — ")
         t.append(f"{added:,} added", style="bold #4ade80")
         t.append(" · ")
         t.append(plural(dups, "duplicate"), style="#fbbf24")
@@ -122,7 +123,7 @@ class IssuesScreen(Screen):
     def set_status(self, message: str, error: bool = False) -> None:
         self.query_one("#status", Static).update(Text(message, style="bold #f87171" if error else "dim"))
         if error:
-            self.notify(message, severity="error")
+            self.notify(message, severity="error", markup=False)
 
     # --- ingest -------------------------------------------------------------
     def ingest_paths(self, paths: list[Path]) -> None:
@@ -132,24 +133,30 @@ class IssuesScreen(Screen):
 
     @work(thread=True, exclusive=True)
     def _ingest_worker(self, paths: list[Path]) -> None:
-        for p in paths:
-            self.app.call_from_thread(self.set_status, f"Ingesting {p}…")
-            try:
-                summary = self.engine.ingest(p)
-            except AlreadyIngested as e:
-                self.app.call_from_thread(self.set_status, f"Skipped: {e}", True)
-                continue
-            except FileNotFoundError:
-                self.app.call_from_thread(self.set_status, f"File not found: {p}", True)
-                continue
-            except IsADirectoryError:
-                self.app.call_from_thread(self.set_status, f"That is a directory, not a file: {p}", True)
-                continue
-            except OSError as e:
-                self.app.call_from_thread(self.set_status, f"Cannot read {p}: {e.strerror or e}", True)
-                continue
+        try:
+            for p in paths:
+                self._ingest_one(p)
+        finally:
+            self.app.call_from_thread(self._done)
+
+    def _ingest_one(self, p: Path) -> None:
+        self.app.call_from_thread(self.set_status, f"Ingesting {p}…")
+        try:
+            summary = self.engine.ingest(p)
+        except FileNotFoundError:
+            message = f"File not found: {p}"
+        except IsADirectoryError:
+            message = f"That is a directory, not a file: {p}"
+        except OSError as e:
+            message = f"Cannot read {p}: {e.strerror or e}"
+        except NotATextFile as e:
+            message = str(e)
+        except Exception as e:  # never let a bad file or a locked database close the app
+            message = f"Could not ingest {p.name}: {type(e).__name__}: {e}"
+        else:
             self.app.call_from_thread(self._after_ingest, summary)
-        self.app.call_from_thread(self._done)
+            return
+        self.app.call_from_thread(self.set_status, message, True)
 
     def _after_ingest(self, summary: FileSummary) -> None:
         self.refresh_all()
@@ -176,7 +183,11 @@ class IssuesScreen(Screen):
 
         def done(confirmed: bool | None) -> None:
             if confirmed:
-                self.engine.reset()
+                try:
+                    self.engine.reset()
+                except Exception as e:
+                    self.set_status(f"Reset failed: {type(e).__name__}: {e}", True)
+                    return
                 self.refresh_all()
                 self.query_one("#summary", Static).update("")
                 self.set_status("State cleared. Ingest a file to start again.")
@@ -335,12 +346,12 @@ class ReportsScreen(Screen):
     def load_more(self) -> None:
         t = self.query_one("#reports", DataTable)
         for r in self.engine.reports(self.issue_id, offset=self.loaded, limit=PAGE):
-            t.add_row(" ", r.id, f"{r.time:%Y-%m-%d %H:%M:%S}", r.release, r.user or Text("anonymous", style="dim"),
-                      r.device, Text("yes", style="#f87171") if r.crashed else Text("caught", style="#fbbf24"),
+            t.add_row(" ", cell(r.id), cell(f"{r.time:%Y-%m-%d %H:%M:%S}"), cell(r.release),
+                      cell(r.user) if r.user else Text("anonymous", style="dim"), cell(r.device), Text("yes", style="#f87171") if r.crashed else Text("caught", style="#fbbf24"),
                       key=r.id)
             self.loaded += 1
         self.query_one("#reports-header", Static).update(Text.from_markup(
-            f"[b #ff6b35]{self.issue_id}[/] · {self.total:,} reports · showing {self.loaded:,}"
+            f"[b #ff6b35]{escape(self.issue_id)}[/] · {self.total:,} reports · showing {self.loaded:,}"
             "  [dim]· Enter view raw · Space mark · e explain[/]"))
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -408,11 +419,11 @@ class ExplainScreen(Screen):
                  " from this pairwise verdict.)", style="dim")
         self.query_one("#explain-summary", Static).update(t)
         table = self.query_one("#contributions", DataTable)
-        table.add_columns(f"Frame in {self.a}", f"Best match in {self.b}", "Match", "Weight")
+        table.add_columns(cell(f"Frame in {self.a}"), cell(f"Best match in {self.b}"), "Match", "Weight")
         total_w = sum(w for *_, w in x.contributions) or 1.0
         for fa, fb, match, w in x.contributions:
             kind = ("exact", "#4ade80") if match == 1.0 else (("partial", "#fbbf24") if match > 0 else ("none", "#f87171"))
-            table.add_row(fa, fb if match > 0 else Text("— no match", style="dim"),
+            table.add_row(cell(fa), cell(fb) if match > 0 else Text("— no match", style="dim"),
                           Text(f"{kind[0]} {match:.1f}", style=kind[1]), f"{100 * w / total_w:.0f}%")
 
     def action_back(self) -> None:

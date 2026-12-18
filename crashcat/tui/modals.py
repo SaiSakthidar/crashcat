@@ -4,6 +4,7 @@ from __future__ import annotations
 import glob
 import os
 
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
@@ -71,7 +72,7 @@ class RawTextModal(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog", classes="wide"):
-            yield Label(self._title, classes="dialog-title")
+            yield Label(Text(self._title), classes="dialog-title")
             with VerticalScroll():
                 yield Static(self._text, markup=False, id="raw")
 
@@ -88,14 +89,14 @@ class InvalidListModal(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog", classes="wide"):
-            yield Label(f"Invalid reports in {self._file} ({len(self._rows)})", classes="dialog-title")
+            yield Label(Text(f"Invalid reports in {self._file} ({len(self._rows)})"), classes="dialog-title")
             yield DataTable(id="invalid", cursor_type="row", zebra_stripes=True)
 
     def on_mount(self) -> None:
         t = self.query_one(DataTable)
         t.add_columns("Report ID", "Reason")
         for rid, reason in self._rows:
-            t.add_row(rid or "—", reason)
+            t.add_row(Text(rid or "—"), Text(reason))
 
     def action_close(self) -> None:
         self.dismiss(None)

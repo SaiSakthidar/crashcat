@@ -12,6 +12,11 @@ STATUS_STYLE = {
 BLOCKS = "▁▂▃▄▅▆▇█"
 
 
+def cell(value: object) -> Text:
+    """Data from report files as a literal cell: never parsed as Rich markup."""
+    return Text(str(value))
+
+
 def status_badge(status: str) -> Text:
     label, style = STATUS_STYLE.get(status, (status, ""))
     return Text(label, style=style)

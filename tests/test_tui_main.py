@@ -56,12 +56,53 @@ async def test_ingest_modal_bad_path_shows_error_state_unchanged(engine, files):
         assert engine.current_seq() == 1
 
 
-async def test_ingest_same_file_twice_shows_already_ingested_notice(engine, files):
+async def test_ingest_same_file_twice_counts_duplicates(engine, files):
     app = CrashcatApp(engine, [files[0], files[0]])
     async with app.run_test(size=(140, 40)) as pilot:
         await settle(app, pilot)
-        assert "already ingested" in text_of(app.screen.query_one("#status"))
+        assert "2 duplicates" in text_of(app.screen.query_one("#summary"))
+        assert engine.current_seq() == 2
+
+
+async def test_binary_file_shows_error_state_unchanged(engine, files, tmp_path):
+    junk = tmp_path / "photo.jpg"
+    junk.write_bytes(bytes(range(256)) * 50)
+    app = CrashcatApp(engine, [files[0], junk])
+    async with app.run_test(size=(140, 40)) as pilot:
+        await settle(app, pilot)
+        assert "not a text report file" in text_of(app.screen.query_one("#status"))
         assert engine.current_seq() == 1
+
+
+async def test_unexpected_ingest_error_keeps_app_running(engine, files, monkeypatch):
+    import sqlite3
+
+    def locked(path):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(engine, "ingest", locked)
+    app = CrashcatApp(engine, [files[0]])
+    async with app.run_test(size=(140, 40)) as pilot:
+        await settle(app, pilot)
+        assert app.is_running
+        assert "database is locked" in text_of(app.screen.query_one("#status"))
+        assert app.screen.busy is False
+
+
+async def test_reset_error_is_reported_not_fatal(engine, files, monkeypatch):
+    import sqlite3
+    app = CrashcatApp(engine, [files[0]])
+    async with app.run_test(size=(140, 40)) as pilot:
+        await settle(app, pilot)
+
+        def locked():
+            raise sqlite3.OperationalError("database is locked")
+        monkeypatch.setattr(engine, "reset", locked)
+        await pilot.press("R")
+        await pilot.pause()
+        await pilot.press("y")
+        await settle(app, pilot)
+        assert app.is_running
+        assert "database is locked" in text_of(app.screen.query_one("#status"))
 
 
 async def test_reset_confirm_clears_table(engine, files):
@@ -122,3 +163,41 @@ async def test_invalid_list_modal(engine, files):
         t = app.screen.query_one("#invalid", DataTable)
         assert t.row_count == 1
         await pilot.press("escape")
+
+
+
+async def test_markup_like_values_render_literally_on_every_screen(engine, tmp_path):
+    from crashcat.tui.modals import InvalidListModal, RawTextModal
+    from crashcat.tui.screens import ExplainScreen, IssueDetailScreen, ReportsScreen
+    hostile = tmp_path / "w[red]1.txt"
+    hostile.write_text(
+        a("r[/x]1", user="u[/i]1", release="4.1.0[/x]", device="Pixel [/b] 8")
+        + a("r2", device="Pixel 8 [arm64]", release="4.1.0[/x]")
+        + "=== report r[/b]bad ===\ntime: x\n\n")
+    app = CrashcatApp(engine, [hostile])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(app, pilot)
+        assert app.is_running
+        assert "w[red]1.txt" in text_of(app.screen.query_one("#summary"))
+        await pilot.press("v")
+        await pilot.pause()
+        assert isinstance(app.screen, InvalidListModal)
+        await pilot.press("escape", "enter")
+        await pilot.pause()
+        assert isinstance(app.screen, IssueDetailScreen)
+        assert "4.1.0[/x]" in str(app.screen.query_one("#stats").content)
+        await pilot.press("r")
+        await pilot.pause()
+        assert isinstance(app.screen, ReportsScreen)
+        table = app.screen.query_one("#reports", DataTable)
+        cells = [str(table.get_cell_at((i, 5))) for i in range(table.row_count)]
+        assert "Pixel 8 [arm64]" in cells and "Pixel [/b] 8" in cells
+        await pilot.press("space", "down", "space", "e")
+        await pilot.pause()
+        assert isinstance(app.screen, ExplainScreen)
+        await pilot.press("escape", "enter")
+        await pilot.pause()
+        assert isinstance(app.screen, RawTextModal)
+        await pilot.press("escape", "escape", "escape", "question_mark")
+        await pilot.pause()
+        assert app.is_running

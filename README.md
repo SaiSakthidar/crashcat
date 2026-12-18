@@ -126,11 +126,15 @@ The test suite covers:
     Offsets are converted to UTC.
   - Any non-empty `release` is accepted (`4`, `4.3`).
   - `crashed` accepts yes/no and true/false.
+  - A UTF-8 byte-order mark, CRLF/CR line endings, `+0530`-style offsets and any number of
+    fractional seconds are accepted.
   - `user` is optional. Reports without one count towards reports, not users.
 - **Duplicates:** only a *valid* report can be a duplicate. An invalid report never
   reserves its ID, so a later valid report with that ID is added.
-- **Re-ingesting:** ingesting a file whose exact content was already ingested is refused
-  with a message. It doesn't count as a new week.
+- **Re-ingesting:** ingesting the same file again counts as a new file in which every
+  report is a duplicate, so statuses advance. A binary file (zip, image, PDF) is rejected
+  with an error and doesn't count as a file.
+- **Header fields:** unknown `key: value` fields in a header are ignored.
 - **Trace format:** only JVM (Java/Kotlin/Android) traces are supported. iOS, native and
   JavaScript traces are out of scope.
 - **Issue lifetime:** once a report joins an issue it stays there. Issues are never

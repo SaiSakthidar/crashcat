@@ -1,6 +1,7 @@
 """Issue status per file and cumulative issue statistics."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
@@ -17,9 +18,17 @@ def status(seqs: set[int], current: int) -> Status:
     return "quiet"
 
 
+_VERSION = re.compile(r"^(\d+(?:\.\d+)*)(.*)$")
+
+
 def version_key(v: str) -> tuple:
-    """Sort releases numerically; non-numeric parts sort after numeric ones."""
-    return tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in v.split("."))
+    """Numeric release order; '4.3.0-beta' < '4.3.0'; text-only versions ('dev') sort first."""
+    m = _VERSION.match(v.strip())
+    if not m:
+        return (0, (), 0, v)
+    nums = tuple(int(x) for x in m.group(1).split("."))
+    suffix = m.group(2)
+    return (1, nums, 0 if suffix else 1, suffix)
 
 
 @dataclass
