@@ -24,6 +24,24 @@ LOCATION_AGNOSTIC = {
 }
 
 
+# Kotlin's null assertions are one bug class whatever form the code uses: `x!!` throws a bare
+# NullPointerException (KotlinNullPointerException before Kotlin 1.4), while requireNotNull(x)
+# and checkNotNull(x) throw IllegalArgument/IllegalStateException("Required value was null.").
+# Swapping one for another between releases must not open a new issue.
+NPE = "java.lang.NullPointerException"
+NULL_ASSERTION_MESSAGE = "Required value was null."
+
+
+def canonical_root(exc_type: str, message: str) -> tuple[str, str]:
+    """Map equivalent null assertions onto the bare NullPointerException that `!!` throws."""
+    if exc_type == "kotlin.KotlinNullPointerException":
+        return NPE, message
+    if exc_type in ("java.lang.IllegalArgumentException", "java.lang.IllegalStateException") \
+            and message.strip() == NULL_ASSERTION_MESSAGE:
+        return NPE, ""
+    return exc_type, message
+
+
 def root_segment(report: Report) -> ExceptionSegment:
     return report.segments[-1]
 
@@ -46,7 +64,8 @@ def _root_message(report: Report) -> str:
 
 def extract_signature(report: Report, app_pkg: str | None, miner: TemplateMiner, k: int = 5) -> Signature:
     root = root_segment(report)
-    template = miner.add(root.type, mask_message(_root_message(report)))
+    root_type, message = canonical_root(root.type, _root_message(report))
+    template = miner.add(root_type, mask_message(message))
 
     keys: list[str] = []
     for seg in reversed(report.segments):  # root cause first, then outwards
@@ -63,8 +82,8 @@ def extract_signature(report: Report, app_pkg: str | None, miner: TemplateMiner,
                if not fk.startswith(GENERIC_TAIL) and not is_app_frame(fk, app_pkg)]
         limit = ROOT_FRAMEWORK_FRAMES if is_app else k
         keys += [fk for fk in dict.fromkeys(own)][:limit]
-    if is_app and root.type in LOCATION_AGNOSTIC:
+    if is_app and root_type in LOCATION_AGNOSTIC:
         keys = [frame_class(keys[0])]
     key_frames = tuple(keys)
-    digest = hashlib.sha1("\x1f".join((root.type, template, *key_frames)).encode()).hexdigest()[:16]
-    return Signature(root.type, template, key_frames, is_app, digest)
+    digest = hashlib.sha1("\x1f".join((root_type, template, *key_frames)).encode()).hexdigest()[:16]
+    return Signature(root_type, template, key_frames, is_app, digest)

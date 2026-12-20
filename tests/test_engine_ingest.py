@@ -110,3 +110,16 @@ def test_rename_event_recorded(eng):
     s = eng.ingest_text(renamed, "f2")
     assert eng.issue_of("r3") == eng.issue_of("r1")
     assert any("MoodGraph.drawMean" in ev and "2.0.0" in ev for ev in s.events)
+
+
+def test_null_assertion_swap_between_releases_keeps_the_issue(tmp_path):
+    """`x!!` (NPE) replaced by `requireNotNull(x)` (IAE "Required value was null.") in a release."""
+    from tests.test_signature import _null_report
+    e = Engine(tmp_path / "s.db")
+    e.ingest_text(_null_report("r1", "java.lang.NullPointerException")
+                  + _null_report("r2", "java.lang.NullPointerException"), "w1")
+    s = e.ingest_text(_null_report("r3", "java.lang.IllegalArgumentException: Required value was null.",
+                                   line_shift=8, release="2.0.0"), "w2")
+    assert s.new_issue_ids == []
+    (issue,) = e.issues()
+    assert issue.status == "ongoing" and issue.releases == ["1.0.0", "2.0.0"]

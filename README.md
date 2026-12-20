@@ -5,7 +5,7 @@ a stable ID and a status (`new`, `ongoing`, `back`, `quiet`), and ranks issues b
 they hurt right now. Built with [Textual](https://textual.textualize.io).
 
 <p align="center">
-  <img src="docs/img/issues.png" alt="The issue list after ingesting week 2: a file summary with 6,275 reports added, 71 duplicates and 19 invalid, two rename events, and 40 issues ranked by users affected this week" width="100%">
+  <img src="docs/img/issues.png" alt="The issue list after ingesting week 2: a file summary with 6,275 reports added, 71 duplicates and 19 invalid, two rename events, and 39 issues ranked by users affected this week" width="100%">
 </p>
 
 | | |

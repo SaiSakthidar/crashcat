@@ -1,5 +1,7 @@
 import re
 
+import pytest
+
 from crashcat.parser import parse_text
 from crashcat.signature import extract_signature, root_segment
 from crashcat.templates import TemplateMiner
@@ -138,3 +140,40 @@ def test_framework_root_keeps_its_frames_when_wrapped_by_app_code(labelled_text)
     w = sig(wrapped)
     assert w.key_frames[0] == "com.driftwood.journal.core.Dispatcher.run"
     assert set(plain.key_frames[:3]) <= set(w.key_frames)
+
+
+# --- Kotlin null assertions: !!, requireNotNull and checkNotNull are one bug class ---------------
+
+SYNC = ["com.acme.app.sync.SyncWorker.mergeRemote", "com.acme.app.sync.SyncWorker.doWork",
+        "kotlinx.coroutines.DispatchedTask.run"]
+
+
+def _null_report(rid, first_line, line_shift=0, release="1.0.0"):
+    head = f"=== report {rid} ===\ntime: 2026-11-02T09:00:00Z\nrelease: {release}\nuser: u1\ndevice: d\ncrashed: yes\n\n"
+    frames = "".join(f"\tat {f}(X.kt:{150 + line_shift + i})\n" for i, f in enumerate(SYNC))
+    return head + first_line + "\n" + frames + "\n"
+
+
+def _sig(text):
+    from crashcat.parser import parse_text
+    from crashcat.templates import TemplateMiner
+    (r,) = parse_text(text)
+    return extract_signature(r, "com.acme.app", TemplateMiner())
+
+
+@pytest.mark.parametrize("first_line", [
+    "java.lang.IllegalArgumentException: Required value was null.",   # requireNotNull(x)
+    "java.lang.IllegalStateException: Required value was null.",      # checkNotNull(x)
+    "kotlin.KotlinNullPointerException",                              # !! before Kotlin 1.4
+])
+def test_kotlin_null_assertions_share_the_bare_npe_signature(first_line):
+    bare = _sig(_null_report("r1", "java.lang.NullPointerException"))  # !! since Kotlin 1.4
+    other = _sig(_null_report("r2", first_line, line_shift=8))
+    assert other.hash == bare.hash
+    assert other.root_type == "java.lang.NullPointerException"
+
+
+def test_other_illegal_argument_messages_keep_their_type():
+    s = _sig(_null_report("r1", "java.lang.IllegalArgumentException: Required value was missing."))
+    assert s.root_type == "java.lang.IllegalArgumentException"
+    assert s.hash != _sig(_null_report("r2", "java.lang.NullPointerException")).hash

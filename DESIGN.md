@@ -16,7 +16,7 @@ files. The full log is in [docs/eval/2026-12-18-tuning.md](docs/eval/2026-12-18-
 
 Reports with the same signature are the same issue. A new signature joins the issue whose
 members it matches best on average, if `0.7·FrameSim + 0.3·MsgSim ≥ 0.75` and the root types are
-equal. FrameSim weights each frame by IDF², so shared helpers (`BaseFragment.getBinding`,
+equal (Kotlin's `!!`, `requireNotNull` and `checkNotNull` count as one type). FrameSim weights each frame by IDF², so shared helpers (`BaseFragment.getBinding`,
 `ApiException.from`) count for little and the caller that identifies the bug counts for a lot. A
 different method in the same class earns half credit, and so does a different frame above the
 same caller. Races and resource exhaustion (`ConcurrentModificationException`, SQLite lock
@@ -71,7 +71,9 @@ caller (rename credit), its class (partial credit) and the message.
 **Evidence.** In the real data, `DraftStore.autosave` became `DraftRepository.persistDraft` in
 4.3.0. The reports stayed in their issue, which records "picked up
 `DraftRepository.persistDraft` (first seen in 4.3.0)". The extract-method refactor
-`FeedAdapter.bindAuthor` stayed too. Renaming the crash site's class and method in the mutation
+`FeedAdapter.bindAuthor` stayed too. When 4.3.0 replaced a `!!` with `requireNotNull`, `SyncWorker.mergeRemote` started throwing
+`IllegalArgumentException: Required value was null.` instead of a `NullPointerException`. Kotlin's null
+assertions count as one exception type, so ISS-0010 kept those reports too. Renaming the crash site's class and method in the mutation
 test keeps the issue 94.7% of the time when callers give context (two or more frames).
 
 **Rejected.** Matching on the message alone would rescue renamed single-frame traces but merge
