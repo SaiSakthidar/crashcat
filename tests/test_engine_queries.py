@@ -62,3 +62,13 @@ def test_files_listing(eng):
 
 def test_title_uses_original_message_of_first_report(eng):
     assert eng.issues()[0].title.endswith(": Cannot round NaN value.")
+
+
+def test_files_records_name_counts_and_time(tmp_path):
+    from crashcat.engine import Engine
+    from tests.helpers import a
+    e = Engine(tmp_path / "s.db")
+    e.ingest_text(a("r1") + a("r1"), "w1.txt")
+    (f,) = e.files()
+    assert (f.seq, f.name, f.added, f.duplicates, f.invalid) == (1, "w1.txt", 1, 1, 0)
+    assert f.ingested_at.startswith("20")

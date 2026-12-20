@@ -68,6 +68,7 @@ class FileRow:
     added: int
     duplicates: int
     invalid: int
+    ingested_at: str = ""  # ISO-8601 UTC
 
 
 class Engine:
@@ -307,7 +308,7 @@ class Engine:
 
     def files(self) -> list[FileRow]:
         return [FileRow(*r) for r in self.store.conn.execute(
-            "SELECT seq, name, added, duplicates, invalid FROM files ORDER BY seq")]
+            "SELECT seq, name, added, duplicates, invalid, ingested_at FROM files ORDER BY seq")]
 
     def explain(self, report_a: str, report_b: str) -> ScoreBreakdown:
         """Why two reports are (or are not) grouped together."""

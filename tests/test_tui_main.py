@@ -201,3 +201,30 @@ async def test_markup_like_values_render_literally_on_every_screen(engine, tmp_p
         await pilot.press("escape", "escape", "escape", "question_mark")
         await pilot.pause()
         assert app.is_running
+
+
+async def test_files_view_lists_every_ingested_file_in_order(engine, files):
+    from crashcat.tui.modals import FilesModal
+    app = CrashcatApp(engine, [files[0], files[1], files[1]])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(app, pilot)
+        await pilot.press("f")
+        await pilot.pause()
+        assert isinstance(app.screen, FilesModal)
+        t = app.screen.query_one("#files", DataTable)
+        rows = [[str(c) for c in t.get_row_at(i)] for i in range(t.row_count)]
+        assert [r[0] for r in rows] == ["1", "2", "3"]
+        assert [r[1] for r in rows] == ["week1.txt", "week2.txt", "week2.txt"]
+        assert rows[2][3:6] == ["0", "3", "1"]  # repeated file: nothing added, all duplicates
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, FilesModal)
+
+
+async def test_files_view_with_no_files_says_so(engine):
+    app = CrashcatApp(engine, [])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(app, pilot)
+        await pilot.press("f")
+        await pilot.pause()
+        assert "No file ingested yet" in text_of(app.screen.query_one("#status"))

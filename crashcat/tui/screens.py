@@ -14,7 +14,7 @@ from textual.widgets import DataTable, Footer, Input, LoadingIndicator, Static
 
 from ..engine import Engine, FileSummary, NotATextFile
 from ..ranking import RankedIssue
-from .modals import ConfirmResetModal, IngestModal, InvalidListModal, RawTextModal
+from .modals import ConfirmResetModal, FilesModal, IngestModal, InvalidListModal, RawTextModal
 from .widgets import cell, plural, releases_label, sparkline, status_badge
 
 SORTS = ["impact", "users", "reports", "last seen"]
@@ -27,6 +27,7 @@ class IssuesScreen(Screen):
         Binding("slash", "filter", "Filter"),
         Binding("s", "sort", "Sort"),
         Binding("v", "invalid", "Invalid"),
+        Binding("f", "files", "Files"),
         Binding("R", "reset", "Reset"),
         Binding("escape", "clear_filter", "Clear filter", show=False),
         Binding("question_mark", "app.help", "Help"),
@@ -228,6 +229,13 @@ class IssuesScreen(Screen):
             return
         self.app.push_screen(InvalidListModal(files[-1].name, self.engine.invalid(files[-1].seq)))
 
+    def action_files(self) -> None:
+        files = self.engine.files()
+        if not files:
+            self.set_status("No file ingested yet.")
+            return
+        self.app.push_screen(FilesModal(files))
+
 
 # --- issue detail -----------------------------------------------------------
 
@@ -280,13 +288,14 @@ class IssueDetailScreen(Screen):
         self.query_one("#detail-header", Static).update(head)
         self.query_one("#why", Static).update(Text(f"Why ranked here: {d.why}", style="italic"))
         crash_pct = round(100 * d.crashes / d.reports) if d.reports else 0
+        names = {f.seq: f.name for f in self.engine.files()}
         rows = [
             ("Reports", f"{d.reports:,}  ({crash_pct}% crashed, rest caught)"),
             ("Users", f"{d.users:,}  (reports without a user ID count only as reports)"),
             ("First seen", f"{d.first_seen:%Y-%m-%d %H:%M:%S} UTC"),
             ("Last seen", f"{d.last_seen:%Y-%m-%d %H:%M:%S} UTC"),
             ("Releases", ", ".join(d.releases)),
-            ("Per file", "  ".join(f"#{seq}: {n:,}" for seq, n, _ in d.per_file)),
+            ("Per file", "  ·  ".join(f"#{seq} {names.get(seq, '?')}: {n:,}" for seq, n, _ in d.per_file)),
             ("Signatures", f"{len(d.signatures)} distinct trace shapes grouped"),
         ]
         stats = Text()
@@ -436,7 +445,7 @@ HELP = """[b #ff6b35]crashcat[/] groups crash reports into issues, tracks them a
 
 [b]Issue list[/]
   i  ingest a file        /  filter         s  cycle sort (impact, users, reports, last seen)
-  v  invalid reports      R  reset all state Enter  open issue        q  quit
+  v  invalid reports      f  ingested files  R  reset all state   Enter  open issue   q  quit
 
 [b]Issue detail[/]   r  all reports    Esc  back
 [b]Reports[/]        Enter  raw report   Space  mark   e  explain two marked reports   Esc  back

@@ -133,3 +133,13 @@ async def test_detail_small_terminal(engine, files):
         await pilot.press("enter")
         await pilot.pause()
         assert isinstance(app.screen, IssueDetailScreen)
+
+
+async def test_detail_per_file_counts_name_each_file(engine, files):
+    app = CrashcatApp(engine, list(files))
+    async with app.run_test(size=(140, 45)) as pilot:
+        await settle(app, pilot)
+        await pilot.press("enter")
+        await pilot.pause()
+        stats = text_of(app.screen, "#stats")
+        assert "week1.txt: 2" in stats and "week2.txt: " in stats

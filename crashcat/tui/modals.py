@@ -80,6 +80,32 @@ class RawTextModal(ModalScreen[None]):
         self.dismiss(None)
 
 
+class FilesModal(ModalScreen[None]):
+    """Every ingested file, in order, with its summary counts."""
+    BINDINGS = [Binding("escape,q,f", "close", "Close")]
+
+    def __init__(self, rows: list) -> None:
+        super().__init__()
+        self._rows = rows
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog", classes="wide"):
+            yield Label(Text(f"Ingested files ({len(self._rows)}), oldest first"), classes="dialog-title")
+            yield DataTable(id="files", cursor_type="row", zebra_stripes=True)
+
+    def on_mount(self) -> None:
+        t = self.query_one(DataTable)
+        t.add_columns("#", "File", "Ingested (UTC)", "Added", "Duplicates", "Invalid")
+        for f in self._rows:
+            when = f.ingested_at[:16].replace("T", " ")
+            t.add_row(str(f.seq), Text(f.name), when, f"{f.added:,}", f"{f.duplicates:,}", f"{f.invalid:,}")
+        if self._rows:
+            t.move_cursor(row=len(self._rows) - 1)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
 class InvalidListModal(ModalScreen[None]):
     BINDINGS = [Binding("escape,q", "close", "Close")]
 

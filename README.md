@@ -131,7 +131,7 @@ always reflects the latest file.
 ## What you see
 
 **Issue detail.** Press `Enter` on an issue. The detail view shows why the issue is ranked where it
-is, its cumulative numbers, reports per file, an identity history and an example stack trace
+is, its cumulative numbers, reports in each file by name, an identity history and an example stack trace
 with the app's own frames highlighted. This issue absorbed a real rename in release 4.3.0:
 `DraftStore.autosave` became `DraftRepository.persistDraft`.
 
@@ -178,7 +178,7 @@ crashcat --reset data/reports-week1.txt    # clean state, then week 1
 Inside the app, press `i`, type `data/reports-week2.txt` (`→` accepts the path suggestion) and
 press `Enter`. Repeat for weeks 3 and 4. After each file the app shows the file summary
 (reports added, duplicates, invalid) and the ranked issue list with each issue's new status.
-Press `v` to see the invalid reports and why each was rejected.
+Press `v` to see the invalid reports and why each was rejected, and `f` to see every file ingested so far.
 
 State is saved, so you can quit and pick up where you left off:
 
@@ -214,6 +214,7 @@ to keep separate states.
 | | `/` | Filter by title or ID (`Esc` clears) |
 | | `s` | Cycle sort: impact, users, reports, last seen |
 | | `v` | Invalid reports in the last file, with reasons |
+| | `f` | Every ingested file in order, with its added, duplicate and invalid counts |
 | | `R` | Reset all state |
 | | `?` `q` | Help, quit |
 | Issue detail | `r` | All reports of the issue |
