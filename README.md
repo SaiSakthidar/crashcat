@@ -15,7 +15,8 @@ they hurt right now. Built with [Textual](https://textual.textualize.io).
 | Code that moves | Shifted line numbers keep their issue 100% of the time; renamed crash sites 94.7% when a caller frame gives context |
 | Speed | About 1 second per weekly file of 6,300 reports |
 
-Why it works this way, with the evidence: [DESIGN.md](DESIGN.md).
+Watch the [3-minute demo](https://www.loom.com/share/3b4afb6c17824739bde2fb9a51a96d7f), or read
+[DESIGN.md](DESIGN.md) for why it works this way, with the evidence.
 
 ## Install and run
 
