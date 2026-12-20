@@ -73,42 +73,18 @@ The Textual UI talks only to the engine. The engine runs the grouping pipeline o
 SQLite transaction per file, and computes statuses and rankings when the UI asks.
 
 ```mermaid
-flowchart TB
-    user(["Developer at the terminal"])
-
-    subgraph ui["Textual UI · crashcat/tui"]
-        direction LR
-        list["Issue list<br/>ranked, filterable"]
-        detail["Issue detail<br/>stats, history, trace"]
-        reports["Reports<br/>every report, raw text"]
-        explain["Explain<br/>why two reports match"]
-        list ~~~ detail ~~~ reports ~~~ explain
-    end
-
-    subgraph engine["Engine · crashcat/engine.py"]
-        direction LR
+flowchart LR
+    user(["Developer"]) --> ui["Textual UI<br/>issue list · detail<br/>reports · explain"]
+    ui -- "worker thread" --> ingest
+    ui --> queries
+    subgraph engine["Engine"]
+        direction TB
         ingest["ingest(file)"]
         queries["issues() · issue(id)<br/>reports(id) · explain(a, b)"]
     end
-
-    subgraph pipeline["Grouping pipeline"]
-        direction LR
-        parser["parser"] --> normalise["normalise"] --> templates["templates"] --> signature["signature"] --> grouping["grouping<br/>+ similarity"]
-    end
-
-    subgraph views["Computed on query"]
-        direction LR
-        lifecycle["lifecycle<br/>status, stats"] --> ranking["ranking<br/>impact score"] --> titles["titles"]
-    end
-
-    db[("SQLite · ~/.crashcat/state.db<br/>files · reports · issues<br/>signatures · events")]
-
-    user --> ui
-    ui -- "worker thread" --> ingest
-    ui --> queries
-    ingest --> pipeline
-    pipeline -- "one transaction per file" --> db
-    queries --> views
+    ingest --> pipeline["Grouping pipeline<br/>parser → normalise<br/>→ templates → signature<br/>→ grouping"]
+    queries --> views["Computed on query<br/>lifecycle → ranking<br/>→ titles"]
+    pipeline -- "one transaction per file" --> db[("SQLite<br/>~/.crashcat/state.db")]
     views --> db
 ```
 
