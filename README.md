@@ -23,10 +23,10 @@ Needs Python 3.10 or newer and a terminal of at least 80×24. Developed and test
 LTS (Linux x86_64); it also runs on macOS and Windows.
 
 ```sh
-git clone <this-repo-url> crashcat && cd crashcat
+git clone https://github.com/SaiSakthidar/crashcat.git && cd crashcat
 python3 -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install .
-scripts/fetch_data.sh                             # sample data into ./data (or unzip it there yourself)
+scripts/fetch_data.sh                             # sample data into ./data
 ```
 
 Process the weekly files in order:
@@ -132,7 +132,7 @@ screen at 80×24.
 ## How AI tools were used
 
 I built this with Claude Code as a pair programmer. Claude profiled the dataset, and we worked out
-the design together (`docs/superpowers/specs/`). The code was written test first from a task plan
-(`docs/superpowers/plans/`). Every grouping change was measured with the evaluation script before
+the design together and wrote it up before coding. The code was written test first from a task
+plan. Every grouping change was measured with the evaluation script before
 it was kept, and a separate review pass at the end found crash paths that were fixed test first.
 I chose the scope (Textual-only interface, JVM-only traces) and approved the design.
